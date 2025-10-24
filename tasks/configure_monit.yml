@@ -1,0 +1,104 @@
+---
+- name: Load host profile map
+  include_vars:
+    file: "{{ role_path }}/vars/hostmap.yml"
+
+- name: Decide Monit profile for current host
+  set_fact:
+    monit_profile: "{{ monit_profile | default((monit_profile_by_host | default({})).get(((ansible_host | default(ansible_ssh_host | default(''))) | string | lower), 'default')) }}"
+
+- name: Load profile for monit_services vars
+  include_vars:
+    file: "{{ lookup('ansible.builtin.first_found', {'files': [ role_path ~ '/vars/profiles/' ~ monit_profile ~ '.yml', role_path ~ '/vars/profiles/default.yml' ] }) }}"
+
+- name: Compute run tag and target file list
+  set_fact:
+    monit_run_tag: "{{ ansible_date_time.iso8601_basic }}"
+    monit_new_files: "{{ monit_services | map(attribute='name') | map('regex_replace','^(.*)$', monit_conf_dir ~ '/\\1.conf') | list }}"
+
+- name: Find existing Monit conf files
+  find:
+    paths: "{{ monit_conf_dir }}"
+    patterns: "*.conf"
+    file_type: file
+  register: monit_found_confs
+
+- name: Choose files to backup
+  set_fact:
+    monit_files_to_backup: "{{ (monit_backup_all | bool) | ternary(monit_found_confs.files, (monit_found_confs.files | selectattr('path','in', monit_new_files) | list)) }}"
+
+- name: Deploy with backup and rollback
+  block:
+
+    - name: Backup current conf files -> *.{{ monit_run_tag }}.backup
+      command:
+        cmd: "mv {{ item.path }} {{ item.path }}.{{ monit_run_tag }}.backup"
+      loop: "{{ monit_files_to_backup }}"
+      loop_control: { label: "{{ item.path | basename }}" }
+      register: monit_backup_moves
+      changed_when: true
+
+    - name: Render per-service Monit checks
+      template:
+        src: monit-check-services.j2
+        dest: "{{ monit_conf_dir }}/{{ service.name }}.conf"
+        owner: root
+        group: root
+        mode: '0640'
+      loop: "{{ monit_services }}"
+      loop_control:
+        loop_var: service
+        label: "{{ service.name }}"
+
+    - name: Validate Monit configuration
+      command: monit -t
+      register: monit_test
+      changed_when: false
+
+    - name: Mark deployment OK
+      set_fact:
+        monit_deploy_ok: true
+
+  rescue:
+
+    - name: Remove newly rendered files
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ monit_new_files }}"
+      loop_control: { label: "{{ item | basename }}" }
+
+    - name: Restore backups back to *.conf
+      command:
+        cmd: "mv {{ item.item.path }}.{{ monit_run_tag }}.backup {{ item.item.path }}"
+      loop: "{{ monit_backup_moves.results | default([]) }}"
+      loop_control:
+        label: "{{ (item.item.path | basename) ~ '.backup' }}"
+      when:
+        - item is defined
+        - item.changed | default(false)
+
+    - name: Fail explicitly with monit -t output
+      fail:
+        msg: >-
+          Monit config validation failed; rollback completed.
+          {{ (monit_test.stderr | default(monit_test.stdout | default(''))) | trim }}
+
+  always:
+
+    - name: Cleanup backups on success
+      file:
+        path: "{{ item.item.path }}.{{ monit_run_tag }}.backup"
+        state: absent
+      loop: "{{ monit_backup_moves.results | default([]) }}"
+      loop_control:
+        label: "{{ (item.item.path | basename) ~ '.backup' }}"
+      when:
+        - monit_deploy_ok | default(false)
+        - item is defined
+        - item.changed | default(false)
+
+    - name: Reload Monit on success
+      when: monit_reload_on_success | bool and (monit_deploy_ok | default(false))
+      command: monit reload
+      changed_when: true

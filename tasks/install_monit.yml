@@ -1,0 +1,21 @@
+---
+- name: Ensure download directory exists
+  file:
+    path: "{{ download_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Install/upgrade monit
+  apt:
+    pkg: "{{ monit_package_name }}"
+    update_cache: true
+    state: present
+
+- name: Copy monitrc
+  template:
+    src: monitrc.j2
+    dest: /etc/monit/monitrc
+    owner: root
+    group: root
+    mode: "0700"
+  notify: Reload monit

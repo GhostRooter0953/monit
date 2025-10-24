@@ -1,0 +1,8 @@
+---
+- name: Reload monit
+  command: monit reload
+
+- name: Restart monit-exporter
+  service:
+    name: monit-exporter
+    state: restarted

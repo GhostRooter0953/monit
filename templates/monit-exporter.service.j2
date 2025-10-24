@@ -1,0 +1,21 @@
+[Unit]
+Description=Monit -> Prometheus Exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nobody
+Group=nogroup
+ExecStart=/usr/local/bin/monit-exporter serve \
+  --listen-address=":{{ monit_exporter_port }}" \
+  --metrics-path="/metrics" \
+  --ignore-ssl=true \
+  --monit-scrape-uri="http://127.0.0.1:{{ monit_httpd_port }}/_status?format=xml&level=full" \
+  --monit-user="admin" \
+  --monit-password="monit" \
+  --log-level="info"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

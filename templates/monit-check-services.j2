@@ -1,0 +1,67 @@
+{%- set template_monit_services = service | default(item) -%}
+
+{%- macro render_monit_systemd_config(template_monit_services, template_monit_service_check) -%}
+{% set template_monit_systemd_check_name   = template_monit_service_check.name | default(template_monit_services.name) %}
+{% set monit_systemd_check_name            = (template_monit_systemd_check_name if (template_monit_systemd_check_name | regex_search('(_unit)$')) else (template_monit_systemd_check_name ~ '_unit')) %}
+{% set monit_systemd_unit          = template_monit_service_check.unit | mandatory('systemd check requires "unit"') %}
+{% set monit_systemd_start_timeout = template_monit_service_check.start_timeout | default(monit_defaults.systemd.start_timeout) %}
+{% set monit_status_operator       = template_monit_service_check.status_operator | default(monit_defaults.systemd.status_operator) %}
+{% set monit_expected_status_code  = template_monit_service_check.status_code | default(monit_defaults.systemd.status_code) %}
+{% set monit_on_fail_action        = template_monit_service_check.on_fail | default(monit_defaults.systemd.on_fail) %}
+{% set monit_restart_guard         = template_monit_service_check.restart_guard | default(monit_defaults.systemd.restart_guard) %}
+check program {{ monit_systemd_check_name }} path "/bin/systemctl is-active --quiet {{ monit_systemd_unit }}.service"
+  start program = "/bin/systemctl start {{ monit_systemd_unit }}.service" with timeout {{ monit_systemd_start_timeout }} seconds
+  stop program  = "/bin/systemctl stop {{ monit_systemd_unit }}.service"
+  if status {{ monit_status_operator }} {{ monit_expected_status_code }} then {{ monit_on_fail_action }}
+{% if monit_restart_guard is mapping and monit_restart_guard.times is defined and monit_restart_guard.cycles is defined %}
+  if {{ monit_restart_guard.times }} restarts within {{ monit_restart_guard.cycles }} cycles then {{ monit_restart_guard.then | default('alert') }}
+{% endif %}
+{%- endmacro %}
+
+{%- macro render_monit_tcp_config(template_monit_services, template_monit_service_check) -%}
+{% set monit_tcp_check_name        = (template_monit_service_check.name if (template_monit_service_check.name | regex_search('(_tcp)$')) else (template_monit_service_check.name ~ '_tcp')) %}
+{% set monit_tcp_address           = template_monit_service_check.address | mandatory('tcp check requires "address"') %}
+{% set monit_tcp_port              = template_monit_service_check.port    | mandatory('tcp check requires "port"') %}
+{% set monit_tcp_protocol          = template_monit_service_check.protocol | default(None) %}
+{% set monit_action                = template_monit_service_check.action  | default(monit_defaults.tcp.action) %}
+check host {{ monit_tcp_check_name }} with address {{ monit_tcp_address }}
+  if failed port {{ monit_tcp_port }}{% if monit_tcp_protocol %} protocol {{ monit_tcp_protocol }}{% endif %} then {{ monit_action }}
+{%- endmacro %}
+
+{%- macro render_monit_http_config(template_monit_services, template_monit_service_check) -%}
+{% set monit_http_check_name       = (template_monit_service_check.name if (template_monit_service_check.name | regex_search('(_http)$')) else (template_monit_service_check.name ~ '_http')) %}
+{% set monit_http_address          = template_monit_service_check.address | mandatory('http check requires "address"') %}
+{% set monit_http_port             = template_monit_service_check.port    | mandatory('http check requires "port"') %}
+{% set monit_http_protocol         = ('https' if (template_monit_service_check.ssl | default(false)) else 'http') %}
+{% set monit_http_path             = template_monit_service_check.path    | default('/') %}
+{% set monit_http_status           = template_monit_service_check.status  | default(monit_defaults.http.status) %}
+{% set monit_action                = template_monit_service_check.action  | default(monit_defaults.http.action) %}
+check host {{ monit_http_check_name }} with address {{ monit_http_address }}
+  if failed port {{ monit_http_port }} protocol {{ monit_http_protocol }} request "{{ monit_http_path }}" status = {{ monit_http_status }} then {{ monit_action }}
+{%- endmacro %}
+
+{%- macro render_monit_program_config(template_monit_services, template_monit_service_check) -%}
+{% set monit_check_name            = template_monit_service_check.name | mandatory('program check requires "name"') %}
+{% set monit_program_cmd           = (template_monit_service_check.cmd | mandatory('program check requires "cmd"') | string) | replace('"','\\"') %}
+{% set monit_status_operator       = template_monit_service_check.status_operator | default(monit_defaults.program.status_operator) %}
+{% set monit_expected_status_code  = template_monit_service_check.status_code | default(monit_defaults.program.status_code) %}
+{% set monit_action                = template_monit_service_check.action | default(monit_defaults.program.action) %}
+check program {{ monit_check_name }} path "{{ monit_program_cmd }}"
+  if status {{ monit_status_operator }} {{ monit_expected_status_code }} then {{ monit_action }}
+{%- endmacro %}
+
+{%- set template_monit_check_list = template_monit_services.checks | mandatory('service requires "checks" list') -%}
+{%- for template_monit_service_check in template_monit_check_list %}
+{% if template_monit_service_check.type == 'systemd' %}
+{{ render_monit_systemd_config(template_monit_services, template_monit_service_check) }}
+{% elif template_monit_service_check.type == 'tcp' %}
+{{ render_monit_tcp_config(template_monit_services, template_monit_service_check) }}
+{% elif template_monit_service_check.type == 'http' %}
+{{ render_monit_http_config(template_monit_services, template_monit_service_check) }}
+{% elif template_monit_service_check.type == 'program' %}
+{{ render_monit_program_config(template_monit_services, template_monit_service_check) }}
+{% endif %}
+{%- if not loop.last %}
+
+{% endif -%}
+{%- endfor -%}

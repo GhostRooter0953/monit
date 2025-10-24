@@ -1,0 +1,10 @@
+monit_services:
+  - name: ssh
+    checks:
+      - type: systemd
+        unit: ssh
+      - type: tcp
+        name: ssh_port
+        address: 127.0.0.1
+        port: 22
+        action: alert

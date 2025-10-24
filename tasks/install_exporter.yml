@@ -1,0 +1,45 @@
+---
+- name: Download monit-exporter binary
+  get_url:
+    url: >-
+      {{ monit_exporter_download_url }}/{{ monit_exporter_version }}/{{ monit_exporter_package_name }}
+    dest: "/usr/local/bin/monit-exporter"
+    owner: root
+    group: root
+    mode: "0755"
+    validate_certs: no
+  register: dl_exporter
+  retries: 3
+  delay: 3
+  until: dl_exporter is succeeded
+
+- name: Install systemd unit for monit-exporter
+  template:
+    src: monit-exporter.service.j2
+    dest: /etc/systemd/system/monit-exporter.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart monit-exporter
+
+- name: Enable and start monit-exporter
+  systemd:
+    name: monit-exporter
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Restart monit-exporter if binary was updated
+  service:
+    name: monit-exporter
+    state: restarted
+  when: dl_exporter is defined and dl_exporter.changed
+
+- name: Probe metrics endpoint
+  uri:
+    url: "http://127.0.0.1:9388/metrics"
+    status_code: 200
+  register: exporter_probe
+  retries: 5
+  delay: 10
+  until: exporter_probe.status == 200

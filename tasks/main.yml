@@ -1,0 +1,15 @@
+---
+- name: Install monit
+  import_tasks: install_monit.yml
+  tags: monit
+
+- name: Configure monit
+  import_tasks: configure_monit.yml
+  tags: monit
+
+- meta: flush_handlers
+  tags: monit
+
+- name: Install monit-exporter
+  import_tasks: install_exporter.yml
+  tags: exporter

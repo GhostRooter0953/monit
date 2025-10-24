@@ -1,0 +1,30 @@
+---
+download_dir: /opt/packages
+
+monit_exporter_download_url: https://github.com/ririnto/monit-exporter/releases/download
+monit_exporter_version: v0.1.1
+monit_exporter_package_name: monit-exporter-linux-amd64
+monit_exporter_port: 9388
+
+monit_package_name: monit
+monit_httpd_port: 2812
+monit_conf_dir: /etc/monit/conf.d
+monit_reload_on_success: true
+monit_backup_all: true
+
+monit_defaults:
+  systemd:
+    start_timeout: 30
+    status_operator: "!="
+    status_code: 0
+    on_fail: restart
+    restart_guard: null
+  tcp:
+    action: alert
+  http:
+    status: 200
+    action: alert
+  program:
+    status_operator: "!="
+    status_code: 0
+    action: alert
